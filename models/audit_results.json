@@ -1,0 +1,82 @@
+{
+  "dataset": {
+    "train_shape": [
+      20631,
+      26
+    ],
+    "test_shape": [
+      13096,
+      26
+    ],
+    "rul_shape": [
+      100,
+      1
+    ],
+    "train_nulls": 0,
+    "test_nulls": 0,
+    "rul_nulls": 0,
+    "columns_assigned": [
+      "unit_id",
+      "cycle",
+      "setting_1",
+      "setting_2",
+      "setting_3",
+      "sensor_1",
+      "sensor_2",
+      "sensor_3",
+      "sensor_4",
+      "sensor_5",
+      "sensor_6",
+      "sensor_7",
+      "sensor_8",
+      "sensor_9",
+      "sensor_10",
+      "sensor_11",
+      "sensor_12",
+      "sensor_13",
+      "sensor_14",
+      "sensor_15",
+      "sensor_16",
+      "sensor_17",
+      "sensor_18",
+      "sensor_19",
+      "sensor_20",
+      "sensor_21"
+    ],
+    "correct_columns": true,
+    "train_units": 100,
+    "test_units": 100,
+    "train_cycles_monotonic": true,
+    "test_cycles_monotonic": true
+  },
+  "rul_calculations": {
+    "train_end_zero": true,
+    "train_formula_exact": true,
+    "test_matches_ground_truth": true,
+    "test_alignment_exact": true
+  },
+  "leakage": {
+    "engine_wise_split_disjoint": true,
+    "split_counts": [
+      80,
+      20
+    ],
+    "causality_verified": true
+  },
+  "model_audit": {
+    "model_loaded": true,
+    "scaler_loaded": true,
+    "features_match": true,
+    "reported_test_metrics": {
+      "mae": 13.1929,
+      "rmse": 18.0603,
+      "r2": 0.8111,
+      "phm08_score": 885.22
+    },
+    "recalculated_test_metrics": {
+      "mae": 13.1929,
+      "rmse": 18.0603,
+      "r2": 0.8111,
+      "phm08_score": 885.22
+    },
+    "metrics_exact_match": 

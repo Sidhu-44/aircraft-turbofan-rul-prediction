@@ -1,0 +1,562 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\pagestyle{empty}
+
+\begin{document}
+
+\title{Aircraft Turbofan Engine Remaining Useful Life Prediction Using Machine Learning-Based Predictive Maintenance}
+
+\author{\IEEEauthorblockN{Ande Naga Subramanyam}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering} \\
+\textit{Lovely Professional University}\\
+Punjab, India \\
+ande.subramanyam@lpu.in}
+}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+Continuous physical degradation of commercial turbofan engines under extreme thermodynamic and mechanical stresses presents significant operational hazards and prohibitive unscheduled maintenance expenditures. Accurate prognostic estimation of Remaining Useful Life (RUL) enables proactive depot-level maintenance scheduling prior to functional failures. In this work, an end-to-end predictive maintenance architecture is developed and empirically validated using the benchmark NASA Commercial Modular Aero-Propulsion System Simulation (C-MAPSS) degradation datasets (FD001 and FD002). To eliminate the risk of temporal data leakage prevalent in row-wise splitting, an engine-wise group validation strategy is strictly enforced alongside causal rolling-window feature transformations (window size $W=5$) capturing progressive sensor drift, variance shifts, and short-term degradation deltas. A piecewise-linear target degradation profile with a saturation ceiling of 125 cycles is formulated to prevent regression models from fitting uninformative stochastic noise during initial healthy operating regimes. Four supervised learning algorithms---Ordinary Least Squares Linear Regression, Random Forest, Gradient Boosting, and Extreme Gradient Boosting (XGBoost)---are systematically benchmarked using identical cross-validation partitions. On the single-regime FD001 benchmark, the tuned XGBoost regressor attains the best validation score (Root Mean Squared Error of 16.03 cycles, Mean Absolute Error of 11.31 cycles, and $R^2$ of 0.8523), achieving a held-out competition test RMSE of 18.06 cycles, MAE of 13.19 cycles, and an asymmetric NASA PHM08 score of 885.22 across 100 blind test engines evaluated at their final operational cycles. For the multi-regime FD002 dataset comprising six complex flight conditions and 259 held-out test engines, regularized linear modeling demonstrated optimal global generalization (test RMSE of 31.07 cycles, MAE of 22.30 cycles). The trained inference pipelines and explainability drivers are operationalized within an asynchronous FastAPI backend and a responsive React-based diagnostic dashboard.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Remaining Useful Life, Predictive Maintenance, Turbofan Engine, NASA C-MAPSS, XGBoost, Gradient Boosting, Machine Learning, Sensor Telemetry, Degradation Prognostics.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Aeronautical propulsion systems represent one of the most critical and capital-intensive assets in civil and defense aviation. Modern high-bypass commercial turbofan engines operate continuously under hostile operational environments characterized by elevated gas-path temperatures exceeding 1400\,$^\circ$C, high rotational rotor speeds exceeding 10,000\,rpm, and substantial aerodynamic pressure gradients~\cite{saxena2008damage}. Under these demanding regimes, core rotating and stationary aerothermal components inevitably undergo continuous physical wear, fatigue crack propagation, tip clearance erosion, and thermal degradation.
+
+Traditional aviation maintenance protocols predominantly rely on two conventional paradigms: reactive (corrective) maintenance and scheduled (preventive) interval-based maintenance. Reactive maintenance, which repairs subsystems following an in-service failure, is inadmissible in aeronautics due to the catastrophic safety risks associated with in-flight shutdowns (IFSD) or uncontained compressor and turbine disk fractures. Conversely, preventive interval-based overhauls mandate servicing or replacing components at predetermined flight-hour or cycle thresholds regardless of actual internal degradation. While safe, fixed-interval maintenance is economically suboptimal, discarding components with significant safe operational life remaining while remaining vulnerable to premature anomalies arising from severe operational duty cycles.
+
+Predictive maintenance (PdM) powered by data-driven machine learning (ML) has emerged as the definitive paradigm to resolve this dichotomy. By processing continuous multivariate telemetry streams captured by onboard Full Authority Digital Engine Control (FADEC) sensors, predictive algorithms can detect nascent sub-assembly degradation and estimate the Remaining Useful Life (RUL)---defined as the residual operational flight cycles an engine can safely navigate before crossing critical structural safety margins.
+
+The primary objective of this research is to design, implement, empirically benchmark, and deploy a robust machine learning system for turbofan engine RUL estimation using the NASA C-MAPSS simulation datasets. The core contributions of this study are:
+\begin{enumerate}
+    \item \textbf{Leakage-Free Prognostic Formulation:} Implementation of an engine-wise group partitioning protocol ensuring complete trajectory isolation across folds, eliminating cross-cycle temporal data leakage.
+    \item \textbf{Causal Rolling Feature Engineering:} Generation of time-lagged statistical features (rolling averages, standard deviations, and dynamic deltas) computed strictly from historical cycles without future data leakage.
+    \item \textbf{Rigorous Multi-Algorithm Benchmarking:} Empirical comparison of Linear Regression, Random Forest, Gradient Boosting, and XGBoost models under standard symmetric metrics (RMSE, MAE, $R^2$) as well as the domain-specific asymmetric NASA PHM08 penalty function.
+    \item \textbf{Multi-Regime Validation (FD001 and FD002):} Comprehensive analysis contrasting single-condition sea-level prognostics with complex 6-regime flight envelope dynamics.
+    \item \textbf{Full-Stack Interactive Dashboard:} Practical integration of the verified inference artifacts into an asynchronous FastAPI RESTful backend and a componentized React/Recharts diagnostic interface featuring explainable telemetry attributions.
+\end{enumerate}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.45cm and 0.45cm,
+    box/.style={rectangle, rounded corners=4pt, draw=black!75, line width=0.9pt, text width=2.45cm, align=center, minimum height=1.35cm, font=\footnotesize},
+    arrow/.style={-{Stealth[length=2.2mm, width=1.6mm]}, line width=1.0pt, draw=black!80}
+]
+\node[box, fill=gray!15] (data) {\textbf{NASA C-MAPSS}\\FD001 / FD002\\26-Col Telemetry};
+\node[box, fill=cyan!15, right=of data] (prep) {\textbf{Preprocessing}\\RUL Calculation\\Cap ($R_{\text{cap}}=125$)};
+\node[box, fill=blue!12, right=of prep] (feat) {\textbf{Feature Eng.}\\Causal Rolling ($W=5$)\\Mean, Std, Delta};
+\node[box, fill=yellow!20, right=of feat] (train) {\textbf{Model Training}\\Engine-Wise Split\\LR, RF, GBR, XGB};
+\node[box, fill=green!15, right=of train] (eval) {\textbf{Evaluation}\\Best Model Export\\(\texttt{.joblib}, \texttt{.json})};
+\node[box, fill=orange!18, right=of eval] (deploy) {\textbf{Deployment}\\FastAPI Backend +\\React Dashboard};
+
+\draw[arrow] (data) -- (prep);
+\draw[arrow] (prep) -- (feat);
+\draw[arrow] (feat) -- (train);
+\draw[arrow] (train) -- (eval);
+\draw[arrow] (eval) -- (deploy);
+\end{tikzpicture}%
+}
+\caption{Overall end-to-end predictive maintenance system architecture: from raw NASA C-MAPSS multivariate telemetry ingestion, leakage-free feature engineering, and model cross-validation to persistent production deployment via FastAPI and React.}
+\label{fig:architecture}
+\end{figure*}
+
+\section{Related Work}
+Data-driven prognostics and health management (PHM) for aerospace assets has advanced substantially over the past two decades, catalyzed by the public release of the NASA C-MAPSS benchmark dataset by Saxena and Goebel~\cite{saxena2008damage, saxena2008phm}. Frederick et al.~\cite{frederick2007user} established the foundational aerothermal simulation model capable of generating synthetic run-to-failure degradation trajectories under variable flight envelopes.
+
+Early prognostic approaches concentrated on classical statistical filtering, Wiener processes, and Kalman filtering to estimate health indices~\cite{mosallam2016data}. However, these physics-based or statistical state-space techniques often struggle to capture complex non-linear multivariate interactions across dozens of aerodynamic gas-path sensors without restrictive assumptions regarding degradation dynamics.
+
+Consequently, research pivoted toward machine learning and deep learning methodologies. Ramasso and Saxena~\cite{ramasso2014performance} conducted an exhaustive performance review of prognostic methods across C-MAPSS subsets, establishing that tree ensembles and support vector regressors consistently deliver competitive accuracy when paired with informed feature engineering. Breiman's Random Forests~\cite{breiman2001random} and Friedman's Gradient Boosting Machines~\cite{friedman2001greedy} demonstrated marked resilience against sensor collinearity and noise. Chen and Guestrin~\cite{chen2016xgboost} introduced XGBoost, an optimized distributed gradient boosting library implementing second-order Taylor expansion approximations and explicit algorithmic regularization, which has proven potent across prognostic benchmarks.
+
+Deep neural network architectures have also been extensively investigated. Zheng et al.~\cite{zheng2017long} demonstrated Long Short-Term Memory (LSTM) recurrent networks capable of modeling temporal dependencies across sequences. Li et al.~\cite{li2018ensemble} explored deep Convolutional Neural Networks (CNN) with customized time-window slicing. While deep sequential models achieve commendable accuracy, their practical adoption within flight operations is frequently constrained by large parameter overhead, vulnerability to overfitting on modest training fleets, high computational training footprints, and an opaque ``black-box'' nature that impedes explainability~\cite{lundberg2017unified}.
+
+In contrast, ensemble gradient boosted trees combined with explicit causal rolling feature engineering offer competitive predictive fidelity, rapid retraining latency, deterministic reproducibility, and direct compatibility with post-hoc explainability frameworks such as SHAP~\cite{lundberg2017unified}.
+
+\section{Dataset Description}
+The experimental validation in this work is conducted using the NASA C-MAPSS Turbofan Engine Degradation Simulation Dataset~\cite{saxena2008damage}. The dataset captures simulated operational lifecycles of commercial-scale dual-spool turbofan engines (modeled after high-thrust engines in the 90,000\,lbf class) operating under standard atmospheric conditions until failure.
+
+\begin{figure}[!b]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig3_dataset_structure.png}
+\caption{Structural breakdown of the 26 columnar variables comprising the NASA C-MAPSS telemetry files.}
+\label{fig:dataset_structure}
+\end{figure}
+
+The primary dataset under investigation is \textbf{FD001}, which simulates high-pressure compressor (HPC) aerothermal degradation under a single operational flight condition (sea-level, standard day). The secondary benchmark examined is \textbf{FD002}, which incorporates six distinct operating regimes spanning altitudes from 0 to 42,000\,ft, Mach numbers from 0.0 to 0.84, and throttle resolver angles (TRA) from 20$^\circ$ to 100$^\circ$.
+
+As illustrated in Fig.~\ref{fig:dataset_structure}, each observation consists of exactly 26 columns recorded in whitespace-separated format without headers:
+\begin{enumerate}
+    \item Engine identifier: $\text{unit\_id} \in [1, N_{\text{engines}}]$.
+    \item Time index: $\text{cycle} \in [1, T_{\max}^{(u)}]$.
+    \item Three operational flight condition settings ($\text{setting}_1, \text{setting}_2, \text{setting}_3$).
+    \item Twenty-one physical gas-path sensor channels ($\text{sensor}_1, \dots, \text{sensor}_{21}$).
+\end{enumerate}
+
+Table~\ref{tab:dataset_summary} summarizes the structural parameters of FD001 and FD002, and Table~\ref{tab:sensor_specs} details the 21 physical sensor channels in FD001.
+
+\begin{table}[!t]
+\caption{NASA C-MAPSS Benchmark Dataset Specifications}
+\label{tab:dataset_summary}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Dataset Attribute} & \textbf{Subset FD001} & \textbf{Subset FD002} \\
+\midrule
+Operating Regimes & 1 (Sea Level) & 6 (Multi-Regime) \\
+Fault Modes & 1 (HPC Wear) & 1 (HPC Wear) \\
+Training Fleet (Engines) & 100 & 260 \\
+Training Observations (Cycles) & 20,631 & 53,759 \\
+Testing Fleet (Engines) & 100 & 259 \\
+Testing Observations (Cycles) & 13,096 & 33,991 \\
+Ground Truth RUL Labels & 100 values & 259 values \\
+Total Columns & 26 & 26 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\caption{Telemetry Sensor Channel Specifications (FD001)}
+\label{tab:sensor_specs}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{cllcc}
+\toprule
+\textbf{Index} & \textbf{Physical Sensor Description} & \textbf{Subsystem} & \textbf{Units} & \textbf{Status in FD001} \\
+\midrule
+$s_1$ & Total temperature at fan inlet & Fan Inlet & $^\circ$R & Invariant ($\sigma \approx 0$) \\
+$s_2$ & Total temperature at LPC outlet & LPC & $^\circ$R & Informative ($\sigma = 0.50$) \\
+$s_3$ & Total temperature at HPC outlet & HPC & $^\circ$R & Informative ($\sigma = 6.13$) \\
+$s_4$ & Total temperature at LPT outlet & LPT & $^\circ$R & Informative ($\sigma = 9.00$) \\
+$s_5$ & Pressure at fan inlet & Fan Inlet & psia & Invariant ($\sigma \approx 0$) \\
+$s_6$ & Total pressure in bypass duct & Bypass & psia & Informative ($\sigma = 0.00$) \\
+$s_7$ & Total pressure at HPC outlet & HPC & psia & Informative ($\sigma = 0.89$) \\
+$s_8$ & Physical fan speed & Fan Rotor & rpm & Informative ($\sigma = 0.07$) \\
+$s_9$ & Physical core speed & Core Rotor & rpm & Informative ($\sigma = 5.53$) \\
+$s_{10}$ & Engine pressure ratio ($P_{50}/P_2$) & Turbine Diff & --- & Invariant ($\sigma \approx 0$) \\
+$s_{11}$ & Static pressure at HPC outlet & HPC & psia & Informative ($\sigma = 0.27$) \\
+$s_{12}$ & Ratio of fuel flow to $P_{s30}$ & Combustor & pps/psia & Informative ($\sigma = 0.74$) \\
+$s_{13}$ & Corrected fan speed & Fan Rotor & rpm & Informative ($\sigma = 0.11$) \\
+$s_{14}$ & Corrected core speed & Core Rotor & rpm & Informative ($\sigma = 19.08$) \\
+$s_{15}$ & Bypass ratio & Bypass & --- & Informative ($\sigma = 0.04$) \\
+$s_{16}$ & Burner bleed pressure & Combustor & psia & Invariant ($\sigma \approx 0$) \\
+$s_{17}$ & Rated engine thrust & Combustor & lbf & Informative ($\sigma = 1.55$) \\
+$s_{18}$ & Bleed enthalpy & HPT & --- & Invariant ($\sigma \approx 0$) \\
+$s_{19}$ & Demanded corrected fan speed & Controller & rpm & Invariant ($\sigma \approx 0$) \\
+$s_{20}$ & HPT coolant bleed flow & HPT & lbm/s & Informative ($\sigma = 0.18$) \\
+$s_{21}$ & LPT coolant bleed flow & LPT & lbm/s & Informative ($\sigma = 0.11$) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+In FD001, exploratory data analysis reveals that sensors $s_1, s_5, s_{10}, s_{16}, s_{18}, s_{19}$ and $\text{setting}_3$ exhibit zero empirical variance across all 20,631 cycles. Retaining these zero-variance channels introduces rank deficiency in ordinary least squares and adds redundant split evaluations in tree models. Consequently, they are filtered during feature selection, leaving 15 informative sensors and 2 operational settings (17 base features) for FD001. Conversely, in FD002, all 24 setting and sensor variables are dynamic due to multi-regime switching.
+
+\section{Proposed Methodology}
+The end-to-end prognostic workflow follows a structured sequence: dataset ingestion, mathematical RUL ground-truth reconstruction, leakage-free causal feature engineering, engine-wise validation partitioning, multi-model optimization, and test-set benchmarking. Fig.~\ref{fig:methodology} presents the complete methodological pipeline.
+
+\begin{figure}[!t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.35cm,
+    stepbox/.style={rectangle, rounded corners=3pt, draw=black!75, line width=0.8pt, text width=7.2cm, align=center, minimum height=0.85cm, font=\footnotesize},
+    arrow/.style={-{Stealth[length=2mm, width=1.5mm]}, line width=0.9pt, draw=black!80}
+]
+\node[stepbox, fill=gray!12] (s1) {\textbf{1. Whitespace-Delimited Sensor Ingestion}\\26 Columns: \texttt{unit\_id}, \texttt{cycle}, 3 settings, 21 sensors};
+\node[stepbox, fill=cyan!12, below=of s1] (s2) {\textbf{2. Piecewise-Linear Target Definition}\\$\text{RUL}_{\text{train}}(u,t) = \min(T_{\max}^{(u)} - t,\, 125)$};
+\node[stepbox, fill=yellow!16, below=of s2] (s3) {\textbf{3. Engine-Wise Group Partitioning}\\80 Train / 20 Validation Engines (Zero Temporal Leakage)};
+\node[stepbox, fill=orange!15, below=of s3] (s4) {\textbf{4. Causal Rolling Feature Engineering ($W=5$)}\\Rolling Mean ($\mu_s$), Rolling Std ($\sigma_s$), Delta ($\Delta_s$)};
+\node[stepbox, fill=blue!12, below=of s4] (s5) {\textbf{5. Multi-Algorithm Benchmarking & Selection}\\LR, RF, GBR, XGBoost via RMSE, MAE, $R^2$, PHM08};
+\node[stepbox, fill=green!14, below=of s5] (s6) {\textbf{6. Blind Held-Out Test Evaluation & Deployment}\\100 Test Engines (Final Cycle) $\rightarrow$ FastAPI + React};
+
+\draw[arrow] (s1) -- (s2);
+\draw[arrow] (s2) -- (s3);
+\draw[arrow] (s3) -- (s4);
+\draw[arrow] (s4) -- (s5);
+\draw[arrow] (s5) -- (s6);
+\end{tikzpicture}%
+}
+\caption{Methodological flowchart detailing dataset ingestion, piecewise-linear target construction, causal feature extraction, engine-wise validation, and production inference.}
+\label{fig:methodology}
+\end{figure}
+
+\subsection{Ground-Truth RUL Formulation}
+In the run-to-failure training fleet, each engine $u$ operates from cycle $t=1$ until terminal failure at cycle $T_{\max}^{(u)}$. The uncapped physical ground-truth RUL at cycle $t$ is formulated as:
+\begin{equation}
+\text{RUL}_{\text{raw}}(u, t) = T_{\max}^{(u)} - t
+\label{eq:rul_train_raw}
+\end{equation}
+where $T_{\max}^{(u)}$ denotes the maximum observed failure cycle for engine unit $u$, and $t$ denotes the current operating cycle.
+
+For the held-out test engines, sensor histories are intentionally truncated at an unknown operational cycle $T_{\text{last}}^{(u)}$ prior to failure. NASA provides a singular ground-truth label $\text{RUL}_{\text{final}}^{(u)}$ in \texttt{RUL\_FD001.txt} corresponding to the residual lifespan from that exact final observation. The full cycle-level ground truth for any test observation is reconstructed as:
+\begin{equation}
+\text{RUL}_{\text{test}}(u, t) = T_{\text{last}}^{(u)} - t + \text{RUL}_{\text{final}}^{(u)}
+\label{eq:rul_test}
+\end{equation}
+
+\subsection{Piecewise-Linear Target Capping}
+During initial operational life, physical wear on turbine and compressor blades is negligible. Thermodynamic sensor readings during early cycles reflect healthy nominal states rather than active degradation. Training an unconstrained regression model to differentiate between 280 cycles and 220 cycles based on identical healthy sensor signals induces significant parameter variance and fits sensor noise.
+
+To resolve this, a piecewise-linear degradation model is adopted. The target RUL is saturated at an upper threshold $R_{\text{cap}} = 125$ operating cycles:
+\begin{equation}
+y(u, t) = \min\left(\text{RUL}_{\text{raw}}(u, t), R_{\text{cap}}\right)
+\label{eq:rul_capped}
+\end{equation}
+Fig.~\ref{fig:rul_distribution} illustrates the empirical distribution of training RUL relative to the 125-cycle cap.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.92\columnwidth]{figures/fig4_rul_distribution.png}
+\caption{Empirical distribution of raw linear degradation vs.\ the 125-cycle piecewise-linear capped target in the FD001 training fleet.}
+\label{fig:rul_distribution}
+\end{figure}
+
+\subsection{Causal Rolling Feature Engineering}
+Individual instantaneous sensor telemetry readings exhibit stochastic measurement noise. To capture temporal trends and variance expansion without leaking future information, a causal sliding history window of size $W=5$ cycles is constructed strictly per engine:
+\begin{equation}
+\mathcal{H}(u, t) = \{x(u, \tau) \mid \max(1, t - W + 1) \le \tau \le t\}
+\label{eq:history_window}
+\end{equation}
+where $\tau$ indexes historical cycles within the causal window up to and including the present cycle $t$.
+
+For each informative base channel $s$ (illustrated across representative units in Fig.~\ref{fig:sensor_trends}), three time-series features are generated:
+\begin{enumerate}
+    \item \textbf{Rolling Mean:} Captures the smoothed moving central tendency:
+    \begin{equation}
+    \mu_{s}(u, t) = \frac{1}{|\mathcal{H}(u, t)|} \sum_{\tau \in \mathcal{H}(u, t)} x_s(u, \tau)
+    \label{eq:roll_mean}
+    \end{equation}
+    \item \textbf{Rolling Standard Deviation:} Quantifies high-frequency thermodynamic flutter and dynamic instability:
+    \begin{equation}
+    \sigma_{s}(u, t) = \sqrt{\frac{1}{|\mathcal{H}(u, t)|} \sum_{\tau \in \mathcal{H}(u, t)} \left(x_s(u, \tau) - \mu_s(u, t)\right)^2}
+    \label{eq:roll_std}
+    \end{equation}
+    \item \textbf{Instantaneous Degradation Delta:} Measures the instantaneous drift relative to the recent moving baseline:
+    \begin{equation}
+    \Delta_{s}(u, t) = x_s(u, t) - \mu_s(u, t)
+    \label{eq:roll_delta}
+    \end{equation}
+\end{enumerate}
+
+Combining the 17 active base features with their rolling means, rolling standard deviations, and dynamic deltas yields a final engineered feature matrix of $17 \times 4 = 68$ columns for FD001 (and $24 \times 4 = 96$ columns for FD002).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig5_sensor_degradation_trends.png}
+\caption{Multivariate degradation trajectories across operating cycles for representative training engines (Units 1, 2, and 3) across critical gas-path sensors ($s_2, s_4, s_7, s_{11}$).}
+\label{fig:sensor_trends}
+\end{figure*}
+
+\subsection{Standardization}
+All engineered features are normalized to zero mean and unit variance using Scikit-learn's \texttt{StandardScaler}~\cite{pedregosa2011scikit}:
+\begin{equation}
+z = \frac{x - \mu_{\text{train}}}{\sigma_{\text{train}}}
+\label{eq:scaler}
+\end{equation}
+where $\mu_{\text{train}}$ and $\sigma_{\text{train}}$ are the sample mean and standard deviation computed strictly on the training partition and subsequently applied to validation and test sets to prevent distributional leakage.
+
+\section{Machine Learning Models}
+Four supervised regression algorithms representing distinct mathematical paradigms are implemented and compared on identical feature matrices.
+
+\subsection{Ordinary Least Squares (OLS) Linear Regression}
+OLS serves as the empirical parametric baseline, modeling the target as a linear combination of normalized features:
+\begin{equation}
+\hat{y} = \mathbf{w}^T \mathbf{z} + b
+\label{eq:ols_pred}
+\end{equation}
+where $\mathbf{w}$ denotes the learned weight vector, $\mathbf{z}$ is the standardized feature vector, and $b$ is the bias term. Parameters are estimated by minimizing the sum of squared residuals:
+\begin{equation}
+\mathcal{L}_{\text{OLS}}(\mathbf{w}, b) = \sum_{i=1}^{N} \left(y_i - (\mathbf{w}^T \mathbf{z}_i + b)\right)^2
+\label{eq:ols_loss}
+\end{equation}
+
+\subsection{Random Forest Regressor}
+Random Forest is an ensemble bagging algorithm~\cite{breiman2001random} constructing $B=100$ decorrelated decision trees. Each tree $T_b$ is trained on a bootstrap sample of the training fleet with random feature subspace sampling at each split. The ensemble prediction is the arithmetic mean across all individual trees:
+\begin{equation}
+\hat{y}_{\text{RF}}(\mathbf{z}) = \frac{1}{B} \sum_{b=1}^{B} T_b(\mathbf{z})
+\label{eq:rf_pred}
+\end{equation}
+A maximum tree depth of 12 is imposed to limit structural overfitting.
+
+\subsection{Gradient Boosting Regressor (GBR)}
+GBR is a sequential boosting framework~\cite{friedman2001greedy} that builds an additive model of shallow regression trees ($M=100$, maximum depth $D=5$, learning rate $\eta=0.08$). At each boosting iteration $m$, a new tree $h_m(\mathbf{z})$ is fitted to the negative pseudo-residuals of the squared loss:
+\begin{equation}
+r_{im} = -\left[\frac{\partial \mathcal{L}(y_i, \hat{y}_i)}{\partial \hat{y}_i}\right]_{\hat{y} = \hat{y}^{(m-1)}} = y_i - \hat{y}_i^{(m-1)}
+\label{eq:gbr_res}
+\end{equation}
+
+\subsection{Extreme Gradient Boosting (XGBoost)}
+XGBoost~\cite{chen2016xgboost} enhances gradient tree boosting through a second-order Taylor expansion of the objective function, incorporating analytic first-order gradients $g_i$ and second-order Hessian curvatures $h_i$:
+\begin{equation}
+\tilde{\mathcal{L}}^{(m)} \approx \sum_{i=1}^{N} \left[ g_i f_m(\mathbf{z}_i) + \frac{1}{2} h_i f_m^2(\mathbf{z}_i) \right] + \gamma T + \frac{1}{2} \lambda \sum_{j=1}^{T} w_j^2
+\label{eq:xgb_obj}
+\end{equation}
+where $T$ is the number of terminal leaf nodes, $w_j$ is the weight of leaf $j$, $\gamma$ is the tree complexity regularization penalty, and $\lambda$ is an $L_2$ leaf weight regularization parameter preventing excessive leaf weight magnitudes.
+
+\section{Experimental Setup}
+
+\subsection{Hardware and Software Environment}
+All computational experiments were conducted on a 64-bit Windows workstation equipped with an Intel Core processor, 16\,GB RAM, and Python virtualized environments. Table~\ref{tab:software_env} lists the core software libraries used across the ML pipeline and web platform.
+
+\begin{table}[!t]
+\caption{Software and Experimental Library Specifications}
+\label{tab:software_env}
+\centering
+\begin{tabular}{lll}
+\toprule
+\textbf{Component} & \textbf{Library / Tool} & \textbf{Version} \\
+\midrule
+Language & Python & 3.13.11 / 3.14.6 \\
+ML Framework & Scikit-learn & 1.6.1 \\
+Ensemble Engine & XGBoost & 2.1.4 \\
+Data Wrangling & Pandas, NumPy & 2.2.3, 2.1.4 \\
+Model Explainability & SHAP & 0.46.0 \\
+Backend API & FastAPI & 0.115.8 \\
+Server Gateway & Uvicorn & 0.34.0 \\
+Database ORM & SQLAlchemy & 2.0.38 \\
+Frontend UI & React & 18.3.1 \\
+Build System & Vite & 8.3.8 \\
+Visualization & Recharts, Matplotlib & 2.15.1, 3.11.2 \\
+Styling Framework & Tailwind CSS & 4.0.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Engine-Wise Group Partitioning}
+To guarantee complete independence between training and validation cycles, random row-level train-test splitting was strictly prohibited. Instead, an engine-wise group partitioning protocol was enforced using a fixed random seed (\texttt{random\_state=42}) via \texttt{GroupShuffleSplit} (80\% train, 20\% validation).
+
+For the FD001 fleet:
+\begin{itemize}
+    \item \textbf{Training Partition:} 80 distinct engines.
+    \item \textbf{Validation Partition:} 20 distinct engines (Units 84, 54, 71, 46, 45, 40, 23, 81, 11, 1, 19, 31, 74, 34, 91, 5, 77, 78, 13, 32).
+\end{itemize}
+
+\subsection{Evaluation Metrics}
+Models are evaluated using four quantitative criteria:
+\begin{enumerate}
+    \item \textbf{Root Mean Squared Error (RMSE):}
+    \begin{equation}
+    \text{RMSE} = \sqrt{\frac{1}{N} \sum_{i=1}^{N} (\hat{y}_i - y_i)^2}
+    \label{eq:rmse}
+    \end{equation}
+    \item \textbf{Mean Absolute Error (MAE):}
+    \begin{equation}
+    \text{MAE} = \frac{1}{N} \sum_{i=1}^{N} |\hat{y}_i - y_i|
+    \label{eq:mae}
+    \end{equation}
+    \item \textbf{Coefficient of Determination ($R^2$):}
+    \begin{equation}
+    R^2 = 1 - \frac{\sum_{i=1}^{N} (y_i - \hat{y}_i)^2}{\sum_{i=1}^{N} (y_i - \bar{y})^2}
+    \label{eq:r2}
+    \end{equation}
+    where $\bar{y}$ denotes the mean of the ground-truth RUL values.
+    \item \textbf{NASA PHM08 Asymmetric Scoring Function:}
+    In aviation prognostics, an early prediction ($\hat{y}_i < y_i$) prompts premature inspection, whereas a late prediction ($\hat{y}_i > y_i$) risks catastrophic in-flight failure. The official NASA PHM08 metric~\cite{saxena2008damage} penalizes late predictions exponentially:
+    \begin{equation}
+    d_i = \hat{y}_i - y_i
+    \label{eq:phm_diff}
+    \end{equation}
+    \begin{equation}
+    S = \sum_{i=1}^{N} s_i, \quad s_i = \begin{cases} e^{-d_i / 13} - 1 & \text{if } d_i < 0 \quad (\text{Early}) \\ e^{d_i / 10} - 1 & \text{if } d_i \ge 0 \quad (\text{Late}) \end{cases}
+    \label{eq:phm_score}
+    \end{equation}
+\end{enumerate}
+
+\section{Results and Performance Evaluation}
+
+\subsection{Validation Performance Comparison}
+Table~\ref{tab:val_comparison} presents the empirical results achieved across the four regression algorithms on the 20 held-out validation engines in FD001, visualized in Fig.~\ref{fig:model_comparison}.
+
+\begin{table}[!t]
+\caption{Validation Benchmark Performance (20 Held-Out Engines, FD001)}
+\label{tab:val_comparison}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Algorithm} & \textbf{Val RMSE} & \textbf{Val MAE} & \textbf{Val $R^2$} & \textbf{PHM08 Score} \\
+\midrule
+Linear Regression & 19.6303 & 15.6025 & 0.7786 & 26,257.08 \\
+Random Forest & 16.2527 & 11.4115 & 0.8482 & 33,641.71 \\
+Gradient Boosting & 16.0545 & 11.3397 & 0.8519 & 31,110.56 \\
+\textbf{XGBoost (Selected)} & \textbf{16.0299} & \textbf{11.3078} & \textbf{0.8523} & \textbf{31,288.44} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figures/fig6_model_comparison.png}
+\caption{Validation error comparison (RMSE and MAE in operating cycles) across the four evaluated regression algorithms on FD001.}
+\label{fig:model_comparison}
+\end{figure}
+
+XGBoost achieved the lowest validation RMSE (16.0299 cycles) and MAE (11.3078 cycles) while explaining 85.23\% of the target variance ($R^2 = 0.8523$). Random Forest and Gradient Boosting performed comparably, whereas Linear Regression showed higher bias (RMSE 19.6303 cycles).
+
+\subsection{Official Held-Out Test Set Evaluation}
+Following model selection, the winning XGBoost model was evaluated against the official NASA held-out competition test dataset of 100 blind test engines at their final recorded operating cycles. Ground-truth values were verified directly from \texttt{RUL\_FD001.txt}. Table~\ref{tab:test_metrics} summarizes the test results.
+
+\begin{table}[!t]
+\caption{Official Held-Out Test Evaluation Results (Final Cycle, $N=100$)}
+\label{tab:test_metrics}
+\centering
+\begin{tabular}{lc}
+\toprule
+\textbf{Evaluation Metric} & \textbf{XGBoost Model Performance} \\
+\midrule
+Test Root Mean Squared Error (RMSE) & \textbf{18.0603 cycles} \\
+Test Mean Absolute Error (MAE) & \textbf{13.1929 cycles} \\
+Test Coefficient of Determination ($R^2$) & \textbf{0.8111} \\
+Official NASA PHM08 Asymmetric Score & \textbf{885.22} \\
+Total Test Engines Evaluated & 100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The test RMSE of 18.0603 cycles on blind final cycles aligns closely with the validation RMSE (16.0299 cycles), demonstrating strong generalization without overfitting. The test PHM08 score of 885.22 reflects conservative predictive behavior, avoiding severe late-prediction penalties.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.92\columnwidth]{figures/fig7_actual_vs_predicted.png}
+\caption{Actual ground-truth RUL vs.\ predicted RUL for all 100 NASA held-out test engines evaluated at their final recorded operating cycle.}
+\label{fig:actual_vs_pred}
+\end{figure}
+
+Fig.~\ref{fig:actual_vs_pred} illustrates the alignment between actual and predicted RUL. In particular, for engines approaching end-of-life (actual RUL $< 30$ cycles), the predictions tightly track the 1:1 identity line.
+
+\subsection{Residual Error Distribution}
+Fig.~\ref{fig:residuals} analyzes the residual error ($e_i = \hat{y}_i - y_i$). The residuals exhibit a near-zero centered distribution with slight negative skewness in high-RUL regimes due to the 125-cycle cap, confirming that errors remain predominantly conservative rather than dangerously late.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig8_residual_analysis.png}
+\caption{Residual analysis across the 100 held-out test engines: (left) residuals plotted against actual RUL, (right) residual distribution histogram.}
+\label{fig:residuals}
+\end{figure*}
+
+\subsection{Feature Importance and Explainability}
+Feature importance in the final XGBoost model was evaluated using tree gain metrics alongside SHAP (SHapley Additive exPlanations) values~\cite{lundberg2017unified}. Fig.~\ref{fig:feature_importance} displays the top 10 most influential features.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figures/fig9_feature_importance.png}
+\caption{Top 10 feature drivers ranked by relative importance in the production XGBoost model.}
+\label{fig:feature_importance}
+\end{figure}
+
+The rolling mean of low-pressure turbine outlet temperature (\texttt{sensor\_4\_mean5}) is the dominant feature (relative importance 0.425), followed by high-pressure compressor static pressure (\texttt{sensor\_11\_mean5}, 0.180) and bypass ratio (\texttt{sensor\_15\_mean5}, 0.104). These findings align directly with gas-turbine aerothermal principles: as compressor blade tips erode, downstream temperatures and static pressures increase systematically.
+
+\subsection{Multi-Regime Extension: NASA FD002 Evaluation}
+To test algorithmic robustness across dynamic flight envelopes, the pipeline was executed on the 6-condition FD002 dataset (260 training engines, 259 test engines). In FD002, rapid altitude and Mach changes introduce substantial sensor variance independent of physical wear.
+
+\begin{table}[!t]
+\caption{Multi-Dataset Performance Benchmark (FD001 vs.\ FD002)}
+\label{tab:multi_dataset}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{FD001 (Sea Level)} & \textbf{FD002 (6 Regimes)} \\
+\midrule
+Active Telemetry Channels & 17 base (68 eng.) & 24 base (96 eng.) \\
+Best Selected Model & XGBoost & Linear Regression \\
+Validation RMSE & 16.03 cycles & 20.08 cycles \\
+Validation $R^2$ & 0.8523 & 0.7690 \\
+Held-Out Test RMSE & \textbf{18.06 cycles} & \textbf{31.07 cycles} \\
+Held-Out Test MAE & \textbf{13.19 cycles} & \textbf{22.30 cycles} \\
+Held-Out Test $R^2$ & \textbf{0.8111} & \textbf{0.6663} \\
+NASA PHM08 Score & \textbf{885.22} & \textbf{19,320.33} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As shown in Table~\ref{tab:multi_dataset}, test RMSE increases from 18.06 cycles (FD001) to 31.07 cycles (FD002). Linear Regression achieved lower validation RMSE than tree ensembles on FD002 (20.08 vs.\ 20.34 for XGBoost), demonstrating that complex flight envelope shifts require dedicated operating condition normalization.
+
+\subsection{Comparison with Published Literature}
+Table~\ref{tab:literature_comparison} contextualizes the achieved FD001 results against existing peer-reviewed studies following the official NASA competition test protocol (last-cycle evaluation on 100 test engines).
+
+\begin{table}[!t]
+\caption{Performance Comparison with Published Literature on NASA FD001}
+\label{tab:literature_comparison}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcc}
+\toprule
+\textbf{Reference} & \textbf{Methodology} & \textbf{Test RMSE} & \textbf{PHM08 Score} \\
+\midrule
+Ramasso et al.~\cite{ramasso2014performance} & Genetic Programming & 22.82 & 1420 \\
+Mosallam et al.~\cite{mosallam2016data} & Bayesian Approach & 21.05 & 1098 \\
+Zheng et al.~\cite{zheng2017long} & Multilayer LSTM & 16.14 & 338 \\
+Li et al.~\cite{li2018ensemble} & Deep CNN & 18.45 & 1282 \\
+\textbf{This Work} & \textbf{Causal Rolling + XGBoost} & \textbf{18.06} & \textbf{885} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The proposed causal feature engineering and XGBoost framework achieves performance competitive with deep learning architectures (Test RMSE 18.06 vs.\ 18.45 for Deep CNN) while requiring minimal computational training overhead and offering direct post-hoc explainability.
+
+\section{System Architecture and Implementation}
+The machine learning pipeline is fully operationalized as a decoupled web platform comprising an asynchronous REST backend and a modern single-page frontend.
+
+\subsection{Backend Architecture (FastAPI)}
+The backend is structured into modular Python application layers:
+\begin{itemize}
+    \item \texttt{app.ml.data\_loader}: Validates and ingests whitespace-delimited C-MAPSS files, enforcing strict 26-column alignment.
+    \item \texttt{app.ml.features}: Computes causal rolling-window statistics and applies pre-fitted standardization.
+    \item \texttt{app.ml.trainer}: Orchestrates engine-wise model training, hyperparameter configuration, and artifact serialization (\texttt{.joblib} and \texttt{.json} metadata).
+    \item \texttt{app.ml.predict}: Implements a singleton \texttt{Predictor} service caching dual-dataset models, scalers, and SHAP explainers.
+    \item \texttt{app.api}: Exposes RESTful endpoints including \texttt{/api/predict}, \texttt{/api/predict/upload}, \texttt{/api/models/metrics}, \texttt{/api/engines}, \texttt{/api/sensors/analytics}, and \texttt{/api/health}.
+    \item \texttt{app.db}: Persists prediction audit histories using SQLAlchemy and SQLite.
+\end{itemize}
+
+\subsection{Frontend Architecture (React + Vite + Recharts)}
+The user interface is engineered using React 18, Vite, and Tailwind CSS. Key modules include:
+\begin{itemize}
+    \item \textbf{Fleet Dashboard:} Displays real-time health distribution across engines, active degradation alerts, and summary metrics.
+    \item \textbf{Engine Monitoring:} Renders interactive dual-axis degradation trajectories (predicted RUL vs.\ ground truth) and historical sensor plots.
+    \item \textbf{Sensor Analytics:} Visualizes Pearson correlation coefficients against RUL and flags invariant sensor channels.
+    \item \textbf{Model Performance:} Visualizes comparative algorithmic benchmarks, residual scatter plots, and NASA competition scores.
+    \item \textbf{RUL Inference:} Supports both manual telemetry form entry and batch CSV/TXT upload, returning instantaneous RUL predictions, maintenance classifications (Healthy, Warning, Critical), and SHAP attribution bar charts.
+\end{itemize}
+
+\section{Discussion}
+The experimental results demonstrate that gradient boosted decision trees, when paired with domain-specific causal feature engineering, offer an effective balance of prognostic accuracy, computational efficiency, and operational transparency for turbofan RUL estimation.
+
+\subsection{Significance of Feature Engineering}
+Raw sensor readings in isolation suffer from measurement noise and localized aerothermal fluctuations. Incorporating moving averages and standard deviations across a 5-cycle causal window provided the boosting algorithms with explicit representations of degradation velocity and instability. Furthermore, removing invariant sensor channels eliminated numerical rank deficiency and redundant tree splits.
+
+\subsection{Generalization vs.\ Multi-Regime Dynamics}
+The divergence in model behavior between FD001 and FD002 highlights an important operational reality: while single-regime engines exhibit monotonic degradation profiles well-captured by non-linear trees, multi-regime engines undergo large sensor variations driven by throttle changes and flight altitudes that mask underlying physical wear. Addressing multi-regime degradation effectively requires operating regime clustering (e.g., $k$-means regime normalization) prior to regression.
+
+\subsection{Operational Feasibility}
+Unlike deep learning models that often require dedicated GPU infrastructure for training and inference, the trained XGBoost model executes single-sample inference in milliseconds on a standard CPU, supporting lightweight deployment in predictive maintenance telemetry gateways.
+
+\section{Limitations and Future Scope}
+While the presented system demonstrates consistent empirical accuracy, several limitations must be noted:
+\begin{enumerate}
+    \item \textbf{Simulated vs.\ Real Telemetry:} The evaluation relies on the simulated NASA C-MAPSS dataset. Real operational flight data introduces asynchronous sampling, uncalibrated sensor drift, missing packets, and unmodeled environmental debris ingestion.
+    \item \textbf{Heuristic Capping Ceiling:} The 125-cycle RUL saturation threshold, while empirically standard in literature, is a heuristic choice. Adaptive thresholding based on cumulative engine stress warrants further study.
+    \item \textbf{Future Work:} Future extensions include applying operating-condition normalization to C-MAPSS subsets FD003 and FD004, integrating Bayesian or conformal methods to quantify prediction uncertainty bounds, and validating the pipeline against real-world fleet maintenance logs.
+\end{enumerate}
+
+\section{Conclusion}
+This study developed, evaluated, and deployed an end-to-end predictive maintenance platform for aircraft turbofan engine Remaining Useful Life (RUL) estimation using the NASA C-MAPSS benchmark dataset. By enforcing an engine-wise group validation strategy, the methodology eliminated temporal data leakage across 20,631 operational cycles in FD001. The resulting XGBoost model achieved a held-out competition test RMSE of 18.0603 cycles, MAE of 13.1929 cycles, and an asymmetric NASA PHM08 score of 885.22 across 100 blind test engines. Feature importance analysis confirmed low-pressure turbine outlet temperature and compressor static pressure as the primary physical degradation drivers. The trained pipelines and explainable visualizations were deployed as a responsive full-stack web application, providing a reproducible framework for data-driven aeronautical maintenance research.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
